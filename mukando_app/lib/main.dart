@@ -233,6 +233,30 @@ class _ShellState extends State<Shell> {
                   child: Padding(padding: const EdgeInsets.all(12),
                     child: Text(_loggingIn ? 'Signing in…' : 'Sign in')),
                 ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.help_outline, size: 18),
+                  label: const Text('Create account or reset password'),
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Account access'),
+                      content: const Text(
+                        'MukandoChain is a local prototype. New accounts must '
+                        'be created by the circle operator on the backend computer. '
+                        'If you forgot your password, ask the operator to run '
+                        'python reset_password.py YOUR_USERNAME in the '
+                        'mukando_backend folder. No email recovery is configured yet.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 12),
                 const Text('Local prototype • No real-money transfers',
                   textAlign: TextAlign.center,
