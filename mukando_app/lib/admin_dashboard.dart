@@ -81,7 +81,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
       _message(context, 'Ledger integrity failed. Export is blocked.');
       return;
     }
-    String csv(String value) => '"${value.replaceAll('"', '""')}"';
+    String csv(String value) {
+      final protected = RegExp(r'^[\\s]*[=+\\-@]').hasMatch(value)
+          ? "'$value" : value;
+      return '"${protected.replaceAll('"', '""')}"';
+    }
     final rows = <String>[
       'Record,Date,Type,Cycle,Member,Amount,Recorded By,Approved By,Hash',
       for (final block in data.ledger.reversed)
