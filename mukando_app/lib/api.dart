@@ -9,6 +9,25 @@ import 'package:http/http.dart' as http;
 const String baseUrl = String.fromEnvironment(
   'MUKANDO_API_URL', defaultValue: 'http://localhost:8001');
 
+class Account {
+  final String username, role;
+  final String? memberId;
+  Account.fromJson(Map<String, dynamic> json)
+      : username = json['username'] as String,
+        role = json['role'] as String,
+        memberId = json['member_id'] as String?;
+}
+
+class PayoutRequest {
+  final String status, requestedBy, memberId;
+  final int amount;
+  PayoutRequest.fromJson(Map<String, dynamic> json)
+      : status = json['status'] as String,
+        requestedBy = json['requested_by'] as String,
+        memberId = json['member_id'] as String,
+        amount = (json['amount'] as num).toInt();
+}
+
 int _i(dynamic v) => (v as num).toInt();
 
 class Member {
@@ -89,6 +108,8 @@ class SavingsCircle {
   final List<Member> members;
   final List<Block> ledger;
   final Integrity integrity;
+  final Account account;
+  final PayoutRequest? payoutRequest;
 
   SavingsCircle({
     required this.groupName,
@@ -103,6 +124,8 @@ class SavingsCircle {
     required this.members,
     required this.ledger,
     required this.integrity,
+    required this.account,
+    required this.payoutRequest,
   });
 
   int get paidCount => members.where((m) => m.paid).length;
@@ -111,6 +134,9 @@ class SavingsCircle {
     final g = j['group'] as Map<String, dynamic>;
     final rec = j['recipient'] as Map<String, dynamic>?;
     return SavingsCircle(
+      account: Account.fromJson(j['account'] as Map<String, dynamic>),
+      payoutRequest: j['payout_request'] == null ? null :
+        PayoutRequest.fromJson(j['payout_request'] as Map<String, dynamic>),
       groupName: g['name'] as String,
       contribution: _i(g['contribution']),
       cycle: _i(j['cycle']),
@@ -138,26 +164,55 @@ class ApiError implements Exception {
 }
 
 class Api {
+  static String? _token;
+  static bool get isLoggedIn => _token != null;
+
+  static Map<String, String> get _headers => {
+    'Content-Type': 'application/json',
+    if (_token != null) 'Authorization': 'Bearer $_token',
+  };
+
+  static void logout() { _token = null; }
+
+  static String _error(http.Response response) {
+    try {
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      return json['detail']?.toString() ?? 'Request failed';
+    } catch (_) {
+      return 'Server error: ${response.statusCode}';
+    }
+  }
+
+  static Future<void> login(String username, String password) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/auth/login'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({'username': username, 'password': password}),
+    ).timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) throw ApiError(_error(res));
+    _token = (jsonDecode(res.body) as Map<String, dynamic>)['access_token'] as String;
+  }
+
   static Future<SavingsCircle> fetch() async {
-    final res = await http
-        .get(Uri.parse('$baseUrl/api/state'))
-        .timeout(const Duration(seconds: 6));
-    if (res.statusCode != 200) throw ApiError('Server error (${res.statusCode})');
+    final res = await http.get(
+      Uri.parse('$baseUrl/api/state'),
+      headers: _headers,
+    ).timeout(const Duration(seconds: 10));
+    if (res.statusCode == 401) {
+      logout();
+      throw ApiError('Session expired. Please sign in again.');
+    }
+    if (res.statusCode != 200) throw ApiError(_error(res));
     return SavingsCircle.fromJson(
         jsonDecode(res.body) as Map<String, dynamic>);
   }
 
   static Future<void> post(String path) async {
-    final res = await http
-        .post(Uri.parse('$baseUrl$path'))
-        .timeout(const Duration(seconds: 6));
-    if (res.statusCode >= 400) {
-      String detail = 'Something went wrong.';
-      try {
-        detail = jsonDecode(res.body)['detail']?.toString() ?? detail;
-      } catch (_) {}
-      throw ApiError(detail);
-    }
+    final res = await http.post(
+      Uri.parse('$baseUrl$path'), headers: _headers,
+    ).timeout(const Duration(seconds: 10));
+    if (res.statusCode == 401) logout();
+    if (res.statusCode >= 400) throw ApiError(_error(res));
   }
 }
 
