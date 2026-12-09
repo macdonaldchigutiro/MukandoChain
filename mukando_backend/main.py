@@ -10,7 +10,12 @@ and a database (see README).
 """
 import hashlib
 import json
+import os
 import time
+from functools import wraps
+from threading import RLock
+
+import storage
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +25,22 @@ NAMES = ["Tendai", "Rudo", "Farai", "Chipo", "Tatenda", "Nyasha", "Kudzai", "Tar
 MEMBERS = [{"id": f"m{i + 1}", "name": n} for i, n in enumerate(NAMES)]
 GENESIS = "0" * 64
 
-LEDGER = []
+LEDGER = storage.load()
+LEDGER_LOCK = RLock()
+DEMO_MODE = os.environ.get('MUKANDO_DEMO_MODE', '0') == '1'
+
+
+def synchronized(func):
+    @wraps(func)
+    def wrapped(*args, **kwargs):
+        with LEDGER_LOCK:
+            return func(*args, **kwargs)
+    return wrapped
+
+
+def require_demo():
+    if not DEMO_MODE:
+        raise HTTPException(403, 'Demo controls disabled. Set MUKANDO_DEMO_MODE=1 for local demonstrations.')
 
 
 # ---------- ledger core ----------
@@ -34,19 +54,23 @@ def block_hash(b):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+@synchronized
 def add_block(kind, data, ts=None):
+    if LEDGER and not verify()['valid']:
+        raise HTTPException(409, 'Ledger integrity failure: further writes blocked')
     prev = LEDGER[-1]["hash"] if LEDGER else GENESIS
     b = {"index": len(LEDGER), "ts": ts or time.time(), "type": kind,
          "data": data, "prev": prev}
     b["hash"] = block_hash(b)
+    storage.append(b)
     LEDGER.append(b)
     return b
 
 
 def verify():
     prev = GENESIS
-    for b in LEDGER:
-        if b["prev"] != prev or block_hash(b) != b["hash"]:
+    for position, b in enumerate(LEDGER):
+        if b["index"] != position or b["prev"] != prev or block_hash(b) != b["hash"]:
             return {"valid": False, "checked": len(LEDGER),
                     "bad_index": b["index"], "head": LEDGER[-1]["hash"]}
         prev = b["hash"]
@@ -80,6 +104,7 @@ def member_by_id(mid):
     raise HTTPException(404, "Member not found")
 
 
+@synchronized
 def record_contribution(mid, ts=None):
     cycle, paid, _, _ = replay()
     n = len(MEMBERS)
@@ -95,6 +120,7 @@ def record_contribution(mid, ts=None):
     }, ts)
 
 
+@synchronized
 def record_payout(ts=None):
     cycle, paid, _, _ = replay()
     n = len(MEMBERS)
@@ -109,7 +135,9 @@ def record_payout(ts=None):
     }, ts)
 
 
+@synchronized
 def seed():
+    storage.clear()
     LEDGER.clear()
     day = 86400
     start = time.time() - 75 * day
@@ -133,7 +161,8 @@ app = FastAPI(title="MukandoChain API")
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
-seed()
+if not LEDGER:
+    seed()
 
 
 @app.get("/api/state")
@@ -175,7 +204,9 @@ def payout():
 
 
 @app.post("/api/demo/fill")
+@synchronized
 def demo_fill():
+    require_demo()
     cycle, paid, _, _ = replay()
     if cycle > len(MEMBERS):
         raise HTTPException(409, "Round complete. Reset the demo.")
@@ -186,16 +217,21 @@ def demo_fill():
 
 
 @app.post("/api/demo/tamper")
+@synchronized
 def demo_tamper():
+    require_demo()
     """Simulates a dishonest edit: changes a recorded amount WITHOUT redoing the hashes."""
     for b in reversed(LEDGER):
         if b["type"] == "CONTRIBUTION":
             b["data"]["amount"] = 2
+            storage.replace(b)
             return {"tampered_block": b["index"]}
     raise HTTPException(409, "Nothing to tamper with")
 
 
 @app.post("/api/demo/reset")
+@synchronized
 def demo_reset():
+    require_demo()
     seed()
     return {"ok": True}
