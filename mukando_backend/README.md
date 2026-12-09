@@ -1,6 +1,6 @@
 # MukandoChain — backend
 
-A **local demonstration** of a rotating savings group using a SHA-256 hash-chained ledger. This is **not** a distributed blockchain, an authenticated financial service, or a payment processor.
+A **local demonstration** of a rotating savings group using a SHA-256 hash-chained ledger with provisioned accounts and separate payout request/approval roles. This is **not** a distributed blockchain, an authenticated financial service, or a payment processor.
 
 ## Setup
 
@@ -23,7 +23,34 @@ pip install -r requirements.txt
 MUKANDO_DEMO_MODE=1 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8001
 ```
 
-Open http://127.0.0.1:8001/docs or http://127.0.0.1:8001/api/state .
+## Create user accounts (required)
+
+From `mukando_backend` after installing dependencies, provision separate accounts with private passwords:
+
+```bash
+python provision_user.py treasurer1 treasurer
+python provision_user.py admin1 admin
+python provision_user.py member1 member m1
+```
+
+Each command securely prompts for a password (12 characters or longer). **No default password is created and no passwords should be committed.** `member1` is associated with the illustrative member `m1`. Other member IDs are `m2` through `m8`.
+
+Use the Flutter login screen, or `POST /api/auth/login` to obtain a bearer token. Set `Authorization: Bearer <token>` on other API requests. Sessions expire after eight hours. `POST /api/auth/logout` revokes a token.
+
+## Roles and payout approvals
+
+- **Member:** read-only access to circle, members and ledger.
+- **Treasurer:** view records, record contributions and request a payout after all members have paid.
+- **Administrator:** view records, record contributions and approve a Treasurer's pending payout request. Demo controls also require Administrator access and `MUKANDO_DEMO_MODE=1`.
+
+The legacy `POST /api/payout` returns HTTP 410 and **cannot bypass approval**. The two routes are:
+
+1. Treasurer: `POST /api/payout/request`
+2. Administrator: `POST /api/payout/approve`
+
+The approving account cannot be the requester. Approval records a payout in the hash-chained ledger, **not a bank transfer**. Pending requests are stored in SQLite. The app deliberately uses manually provisioned local accounts: self-service signup, account recovery, account administration, 2FA, login rate limiting and secure online deployment are not yet implemented.
+
+Open http://127.0.0.1:8001/docs for endpoint documentation after starting the backend.
 
 ## Data persistence and integrity
 
@@ -44,12 +71,14 @@ python -m unittest discover -s tests -v
 
 Run from `mukando_app` after setting up Flutter:
 ```bash
+# If this checkout has no platform directories, run once:
+flutter create --project-name mukandochain --platforms=android,ios,web,windows,macos,linux .
 flutter pub get
-flutter run -d chrome --dart-define=MUKANDO_API_URL=http://localhost:8001
+flutter run -d chrome --web-port=8080 --dart-define=MUKANDO_API_URL=http://localhost:8001
 ```
 
-For an Android emulator, use `--dart-define=MUKANDO_API_URL=http://10.0.2.2:8001`; a physical device needs the server's reachable LAN address and appropriate network settings. The web build also needs a permitted CORS origin.
+For an Android emulator, use `--dart-define=MUKANDO_API_URL=http://10.0.2.2:8001`; a physical device needs the server's reachable LAN address and appropriate network settings. The web build needs a permitted CORS origin. The server defaults to localhost:8080 and localhost:3000 only. Set `MUKANDO_CORS_ORIGINS` to a comma-separated list for other trusted frontend origins. For an emulator or physical device, make sure the backend is accessible from that device; avoid public exposure. Flutter's generated platform folders must be created locally if absent.
 
 ## Before real-money use
 
-**Not production ready.** Contributions and payouts currently have **no authentication, authorisation, or second approval**. Add identity and role checks, dual-approval payouts, a transaction-level audit trail with external anchoring, group isolation, backups and recovery drills, TLS, restricted CORS, rate limits, and a deployment strategy before connecting actual member data or money. The application only records transactions; it does not transfer funds.
+**Not production ready.** Basic password authentication, roles, and dual approval are now implemented, but have not been independently security-audited. Add MFA, login rate limiting, robust user management and recovery, group isolation, immutable request/audit history, external ledger anchoring, backups and recovery drills, TLS, transactional payout consistency, and a secure deployment strategy before connecting actual member data or money. The application only records transactions; it does not transfer funds.
