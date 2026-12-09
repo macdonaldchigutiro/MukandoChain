@@ -57,6 +57,10 @@ class _ShellState extends State<Shell> {
   Timer? _timer;
   int _tab = 0;
   String? _selectedId;
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  bool _loggingIn = false;
+  String? _loginError;
 
   @override
   void initState() {
@@ -68,10 +72,13 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     _timer?.cancel();
+    _username.dispose();
+    _password.dispose();
     super.dispose();
   }
 
   Future<void> _refresh() async {
+    if (!Api.isLoggedIn) return;
     try {
       final d = await Api.fetch();
       if (!mounted) return;
@@ -114,6 +121,10 @@ class _ShellState extends State<Shell> {
   void _openMember(Member m) {
     final d = _d;
     if (d == null) return;
+    if (d.account.role == 'member') {
+      _snack('Only a Treasurer or Administrator can record contributions.');
+      return;
+    }
     HapticFeedback.selectionClick();
     setState(() => _selectedId = m.id);
     showMemberSheet(
@@ -130,40 +141,111 @@ class _ShellState extends State<Shell> {
   }
 
   Future<void> _payout(SavingsCircle d) async {
+    final role = d.account.role;
+    final request = d.payoutRequest;
+    final approve = role == 'admin' && request?.status == 'pending';
+    if (!approve && role != 'treasurer') {
+      _snack('A Treasurer must request the payout before an Administrator approves it.');
+      return;
+    }
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0A1820),
-        title: Text('Release ${money(d.pot)}?'),
+        title: Text(approve ? 'Approve payout?' : 'Request payout?'),
         content: Text(
-          '${d.recipientName} will receive the pot. '
-          'This is written to the ledger and cannot be edited.',
+          '${d.recipientName} is due ${money(d.pot)}. '
+          'The Treasurer requests and a different Administrator approves. '
+          'Approval records the payout in the ledger; it does not transfer funds.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Palette.gold,
-              foregroundColor: Palette.bg,
-            ),
-            child: const Text('Release'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true),
+            child: Text(approve ? 'Approve' : 'Request')),
         ],
       ),
     );
     if (go != true) return;
-    final name = d.recipientName;
-    final amount = d.pot;
-    if (await _call('/api/payout')) {
-      if (!mounted) return;
-      HapticFeedback.heavyImpact();
-      showCelebration(
-          context, '${money(amount)} released', '$name receives this cycle\'s pot');
+    if (approve) {
+      if (await _call('/api/payout/approve', ok: 'Payout approved and recorded')) {
+        if (!mounted) return;
+        showCelebration(context, 'Payout recorded',
+          '${d.recipientName} is the recipient for this cycle');
+      }
+    } else {
+      await _call('/api/payout/request', ok: 'Payout request sent for approval');
     }
+  }
+
+  Future<void> _login() async {
+    if (_loggingIn) return;
+    setState(() { _loggingIn = true; _loginError = null; });
+    try {
+      await Api.login(_username.text.trim(), _password.text);
+      _password.clear();
+      if (!mounted) return;
+      setState(() { _d = null; _offline = false; _tab = 0; });
+      await _refresh();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loginError =
+        e is ApiError ? e.message : 'Could not reach the backend');
+    } finally {
+      if (mounted) setState(() => _loggingIn = false);
+    }
+  }
+
+  Widget _loginPage() {
+    return Scaffold(
+      body: AppBackground(
+        child: SafeArea(child: Center(child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.lock_outline, color: Palette.emerald, size: 48),
+                const SizedBox(height: 20),
+                const Text('MUKANDOCHAIN',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Palette.text,
+                    fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 3)),
+                const SizedBox(height: 8),
+                const Text('Sign in to your savings circle',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Palette.dim)),
+                const SizedBox(height: 28),
+                TextField(controller: _username,
+                  decoration: const InputDecoration(labelText: 'Username',
+                    border: OutlineInputBorder()),
+                  textInputAction: TextInputAction.next),
+                const SizedBox(height: 12),
+                TextField(controller: _password, obscureText: true,
+                  onSubmitted: (_) => _login(),
+                  decoration: const InputDecoration(labelText: 'Password',
+                    border: OutlineInputBorder())),
+                if (_loginError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_loginError!, style: const TextStyle(color: Palette.red)),
+                ],
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: _loggingIn ? null : _login,
+                  child: Padding(padding: const EdgeInsets.all(12),
+                    child: Text(_loggingIn ? 'Signing in…' : 'Sign in')),
+                ),
+                const SizedBox(height: 12),
+                const Text('Local prototype • No real-money transfers',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Palette.dim, fontSize: 12)),
+              ],
+            ),
+          ),
+        ))),
+      ),
+    );
   }
 
   void _howItWorks() {
@@ -223,6 +305,7 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    if (!Api.isLoggedIn) return _loginPage();
     final d = _d;
     return Scaffold(
       body: AppBackground(
@@ -319,7 +402,7 @@ class _ShellState extends State<Shell> {
             onPressed: _howItWorks,
             icon: const Icon(Icons.help_outline, color: Palette.dim),
           ),
-          PopupMenuButton<String>(
+          if (_d?.account.role == 'admin') PopupMenuButton<String>(
             icon: const Icon(Icons.science_outlined, color: Palette.cyan),
             tooltip: 'Demo controls',
             color: const Color(0xFF0E2530),
@@ -344,6 +427,14 @@ class _ShellState extends State<Shell> {
                   value: 'tamper', child: Text('Tamper with a record')),
               PopupMenuItem(value: 'reset', child: Text('Reset demo')),
             ],
+          ),
+          IconButton(
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout, color: Palette.dim),
+            onPressed: () {
+              Api.logout();
+              setState(() { _d = null; _loginError = null; });
+            },
           ),
         ],
       ),
@@ -413,13 +504,17 @@ class _ShellState extends State<Shell> {
           ],
         ),
       );
-    } else if (d.canPayout) {
+    } else if (d.canPayout && (d.account.role == 'treasurer' || d.account.role == 'admin')) {
       bottom = GlowButton(
-        label: 'RELEASE ${money(d.pot)} TO ${d.recipientName?.toUpperCase()}',
+        label: d.account.role == 'treasurer'
+          ? (d.payoutRequest == null ? 'REQUEST PAYOUT APPROVAL' : 'AWAITING ADMIN APPROVAL')
+          : (d.payoutRequest?.status == 'pending' ? 'APPROVE PAYOUT' : 'AWAITING TREASURER REQUEST'),
         icon: Icons.payments_rounded,
         gradient: goldGradient,
         glow: Palette.gold,
-        onTap: () => _payout(d),
+        onTap: (d.account.role == 'treasurer' && d.payoutRequest == null) ||
+          (d.account.role == 'admin' && d.payoutRequest?.status == 'pending')
+          ? () => _payout(d) : null,
       );
     } else {
       bottom = Row(
