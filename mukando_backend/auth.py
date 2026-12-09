@@ -60,6 +60,23 @@ def provision(username, password, role, member_id=None):
         )
 
 
+def reset_password(username, new_password):
+    """Local operator-only password reset. Revoke all existing login sessions."""
+    username = username.strip().lower()
+    if len(new_password) < 12:
+        raise ValueError("Use a password of at least 12 characters")
+    salt = secrets.token_hex(16)
+    with db_connection() as db:
+        result = db.execute(
+            "UPDATE users SET password_salt=?, password_hash=? WHERE username=?",
+            (salt, password_digest(new_password, salt), username),
+        )
+        if result.rowcount != 1:
+            raise ValueError("Account does not exist; create it using provision_user.py")
+        db.execute("DELETE FROM sessions WHERE username=?", (username,))
+    return True
+
+
 def authenticate(username, password):
     with db_connection() as db:
         row = db.execute(
