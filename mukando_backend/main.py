@@ -266,6 +266,18 @@ class LoginInput(BaseModel):
     password: str
 
 
+class PasswordChangeInput(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/api/auth/change-password")
+def change_password(body: PasswordChangeInput, user=Depends(auth.current_user)):
+    return auth.change_password(
+        user["username"], body.current_password, body.new_password
+    )
+
+
 @app.post("/api/auth/login")
 def login(body: LoginInput):
     return auth.authenticate(body.username, body.password)
