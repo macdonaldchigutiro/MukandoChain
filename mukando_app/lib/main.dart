@@ -428,9 +428,13 @@ class _ShellState extends State<Shell> {
           IconButton(
             tooltip: 'Sign out',
             icon: const Icon(Icons.logout, color: Palette.dim),
-            onPressed: () {
-              Api.logout();
-              setState(() { _d = null; _loginError = null; });
+            onPressed: () async {
+              try {
+                await Api.signOut();
+              } catch (_) {
+                Api.logout();
+              }
+              if (mounted) setState(() { _d = null; _loginError = null; });
             },
           ),
         ],
