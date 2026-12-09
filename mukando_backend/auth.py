@@ -77,6 +77,28 @@ def reset_password(username, new_password):
     return True
 
 
+def change_password(username, existing_password, new_password):
+    """Authenticated password change; requires the current secret."""
+    if len(new_password) < 12:
+        raise HTTPException(422, "New password must have at least 12 characters")
+    with db_connection() as db:
+        row = db.execute(
+            "SELECT password_salt, password_hash FROM users WHERE username=?",
+            (username,),
+        ).fetchone()
+        if not row or not hmac.compare_digest(
+            password_digest(existing_password, row[0]), row[1]
+        ):
+            raise HTTPException(403, "Current password is incorrect")
+        salt = secrets.token_hex(16)
+        db.execute(
+            "UPDATE users SET password_salt=?, password_hash=? WHERE username=?",
+            (salt, password_digest(new_password, salt), username),
+        )
+        db.execute("DELETE FROM sessions WHERE username=?", (username,))
+    return {"ok": True, "message": "Password changed. Sign in again."}
+
+
 def authenticate(username, password):
     with db_connection() as db:
         row = db.execute(
