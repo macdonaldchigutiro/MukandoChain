@@ -6,7 +6,8 @@ import 'package:http/http.dart' as http;
 // Web / desktop      -> http://localhost:8001
 // Android emulator   -> http://10.0.2.2:8001
 // Real phone, Wi-Fi  -> http://YOUR-PC-IP:8001
-const String baseUrl = 'http://localhost:8001';
+const String baseUrl = String.fromEnvironment(
+  'MUKANDO_API_URL', defaultValue: 'http://localhost:8001');
 
 int _i(dynamic v) => (v as num).toInt();
 
@@ -141,7 +142,7 @@ class Api {
     final res = await http
         .get(Uri.parse('$baseUrl/api/state'))
         .timeout(const Duration(seconds: 6));
-    if (res.statusCode != 200) throw ApiError('Server error');
+    if (res.statusCode != 200) throw ApiError('Server error (${res.statusCode})');
     return SavingsCircle.fromJson(
         jsonDecode(res.body) as Map<String, dynamic>);
   }
