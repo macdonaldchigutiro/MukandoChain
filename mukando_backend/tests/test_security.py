@@ -102,6 +102,40 @@ class SecurityTests(unittest.TestCase):
             }).status_code, 401,
         )
 
+    def test_rename_preserves_prior_ledger_hash(self):
+        admin = self.headers("admin1", "long-unique-secret-102")
+        member = self.headers("member1", "long-unique-secret-103")
+        before = self.client.get("/api/state", headers=admin).json()
+        self.assertEqual(self.client.post("/api/members/m2/rename",
+            json={"name": "Renamed"}, headers=member).status_code, 403)
+        response = self.client.post("/api/members/m2/rename",
+            json={"name": "Rudo Updated"}, headers=admin)
+        self.assertEqual(response.status_code, 200, response.text)
+        after = self.client.get("/api/state", headers=admin).json()
+        self.assertEqual(after["members"][1]["name"], "Rudo Updated")
+        self.assertTrue(after["integrity"]["valid"])
+        self.assertEqual(after["ledger"][1]["hash"], before["ledger"][0]["hash"])
+
+    def test_invite_signup_once(self):
+        admin = self.headers("admin1", "long-unique-secret-102")
+        treasurer = self.headers("treasurer1", "long-unique-secret-101")
+        self.assertEqual(self.client.post("/api/members/m3/invite",
+            headers=treasurer).status_code, 403)
+        invitation = self.client.post("/api/members/m3/invite", headers=admin)
+        self.assertEqual(invitation.status_code, 200, invitation.text)
+        body = {"token": invitation.json()["token"], "username": "farai",
+                "password": "secret-long-member-123"}
+        response = self.client.post("/api/auth/claim-invite", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.post(
+            "/api/auth/claim-invite", json=body).status_code, 400)
+        self.assertEqual(self.client.post(
+            "/api/members/m3/invite", headers=admin).status_code, 409)
+        user = self.headers("farai", "secret-long-member-123")
+        state = self.client.get("/api/state", headers=user).json()
+        self.assertTrue(state["members"][2]["has_account"])
+        self.assertEqual(state["account"]["member_id"], "m3")
+
     def test_logged_out_token_is_rejected(self):
         token = self.headers("member1", "long-unique-secret-103")
         self.assertEqual(
