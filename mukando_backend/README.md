@@ -47,6 +47,25 @@ Each command securely prompts for a password (12 characters or longer). **No def
 
 Use the Flutter login screen, or `POST /api/auth/login` to obtain a bearer token. Set `Authorization: Bearer <token>` on other API requests. Sessions expire after eight hours. `POST /api/auth/logout` revokes a token.
 
+## Administrator dashboard and member invitations
+
+The Administrator tab in the Flutter app now shows cycle collections, outstanding
+contributions, member-account counts, and pending payout approvals.
+
+The **Manage members** area currently works with the eight **existing** rotating
+payout slots. Administrators can edit a slot's display name (recorded as a new
+`MEMBER_RENAMED` block, without changing previous ledger entries) and issue a
+single-use invitation token for an unregistered slot. Invitations expire after
+48 hours. Members can select **Join using invitation** on the login screen, enter
+their token, choose a username and create a password.
+
+**Important:** Adding or deleting payout slots, reordering recipients, and
+changing contribution obligations are intentionally unsupported in this phase:
+those changes require explicit round/version rules and accounting safeguards.
+Invitations should be shared privately. This local prototype does not yet
+implement online identity verification, rate limits or an email delivery
+service. Do not use it for live member financial records.
+
 ## Roles and payout approvals
 
 - **Member:** read-only access to circle, members and ledger.
