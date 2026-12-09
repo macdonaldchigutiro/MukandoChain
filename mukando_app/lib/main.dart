@@ -216,7 +216,7 @@ class _ShellState extends State<Shell> {
                 TextField(controller: passwordController, obscureText: true,
                   decoration: const InputDecoration(labelText: 'Password (12+ characters)')),
               ],
-            ))),
+            )),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false),
