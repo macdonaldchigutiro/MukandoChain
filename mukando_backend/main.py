@@ -16,6 +16,10 @@ from functools import wraps
 from threading import RLock
 
 import storage
+import auth
+import governance
+from pydantic import BaseModel
+from fastapi import Depends
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -105,7 +109,7 @@ def member_by_id(mid):
 
 
 @synchronized
-def record_contribution(mid, ts=None):
+def record_contribution(mid, ts=None, recorded_by="Treasurer"):
     cycle, paid, _, _ = replay()
     n = len(MEMBERS)
     if cycle > n:
@@ -116,12 +120,12 @@ def record_contribution(mid, ts=None):
     return add_block("CONTRIBUTION", {
         "member_id": mid, "member_name": m["name"],
         "amount": GROUP["contribution"], "cycle": cycle,
-        "recorded_by": "Treasurer",
+        "recorded_by": recorded_by,
     }, ts)
 
 
 @synchronized
-def record_payout(ts=None):
+def record_payout(ts=None, requested_by=None, approved_by=None):
     cycle, paid, _, _ = replay()
     n = len(MEMBERS)
     if cycle > n:
@@ -132,11 +136,13 @@ def record_payout(ts=None):
     return add_block("PAYOUT", {
         "member_id": recipient["id"], "member_name": recipient["name"],
         "amount": sum(paid.values()), "cycle": cycle,
+        "requested_by": requested_by, "approved_by": approved_by,
     }, ts)
 
 
 @synchronized
 def seed():
+    governance.reset()
     storage.clear()
     LEDGER.clear()
     day = 86400
@@ -149,7 +155,7 @@ def seed():
         base = start + ((cycle - 1) * 25 + 5) * day
         for k, m in enumerate(MEMBERS):
             record_contribution(m["id"], base + k * 3600 * 5)
-        record_payout(base + 10 * day)
+        record_payout(base + 10 * day, requested_by='demo-seed', approved_by='demo-seed')
     base = start + 55 * day
     for k, mid in enumerate(["m1", "m2", "m3", "m5", "m7"]):
         record_contribution(mid, base + k * day)
@@ -159,14 +165,15 @@ def seed():
 
 app = FastAPI(title="MukandoChain API")
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+    CORSMiddleware, allow_origins=[x.strip() for x in os.environ.get("MUKANDO_CORS_ORIGINS", "http://localhost:8080,http://localhost:3000").split(",") if x.strip()], allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"]
 )
 if not LEDGER:
     seed()
 
 
 @app.get("/api/state")
-def state():
+@synchronized
+def state(user=Depends(auth.current_user)):
     cycle, paid, received, totals = replay()
     n = len(MEMBERS)
     complete = cycle > n
@@ -177,6 +184,8 @@ def state():
         "total_paid": totals.get(m["id"], 0),
     } for m in MEMBERS]
     return {
+        "account": user,
+        "payout_request": governance.active(cycle) if not complete else None,
         "group": {**GROUP, "members": n},
         "cycle": min(cycle, n), "round_complete": complete,
         "pot": sum(paid.values()), "target": GROUP["contribution"] * n,
@@ -189,23 +198,77 @@ def state():
 
 
 @app.get("/api/verify")
-def verify_endpoint():
+def verify_endpoint(user=Depends(auth.current_user)):
     return verify()
 
 
+class LoginInput(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/auth/login")
+def login(body: LoginInput):
+    return auth.authenticate(body.username, body.password)
+
+
+@app.post("/api/auth/logout")
+def logout(response=Depends(auth.logout)):
+    return response
+
+
+@app.get("/api/auth/me")
+def whoami(user=Depends(auth.current_user)):
+    return user
+
+
 @app.post("/api/members/{member_id}/contribute")
-def contribute(member_id: str):
-    return record_contribution(member_id)
+def contribute(member_id: str, user=Depends(auth.require_role("treasurer", "admin"))):
+    return record_contribution(member_id, recorded_by=user["username"])
 
 
 @app.post("/api/payout")
-def payout():
-    return record_payout()
+def deprecated_payout():
+    raise HTTPException(410, "Use payout request and approval endpoints")
+
+
+@app.post("/api/payout/request")
+@synchronized
+def request_payout(user=Depends(auth.require_role("treasurer"))):
+    if not verify()["valid"]:
+        raise HTTPException(409, "Ledger integrity failure")
+    cycle, paid, _, _ = replay()
+    if cycle > len(MEMBERS) or len(paid) != len(MEMBERS):
+        raise HTTPException(409, "All members must contribute first")
+    recipient = MEMBERS[(cycle - 1) % len(MEMBERS)]
+    return governance.request(cycle, recipient["id"], sum(paid.values()), user["username"])
+
+
+@app.post("/api/payout/approve")
+@synchronized
+def approve_payout(user=Depends(auth.require_role("admin"))):
+    if not verify()["valid"]:
+        raise HTTPException(409, "Ledger integrity failure")
+    cycle, paid, _, _ = replay()
+    if cycle > len(MEMBERS) or len(paid) != len(MEMBERS):
+        raise HTTPException(409, "Cycle is not ready for payout")
+    req = governance.active(cycle)
+    if not req or req["status"] != "pending":
+        raise HTTPException(409, "No pending payout request")
+    recipient = MEMBERS[(cycle - 1) % len(MEMBERS)]
+    if req["member_id"] != recipient["id"] or req["amount"] != sum(paid.values()):
+        raise HTTPException(409, "Payout details changed")
+    if req["requested_by"] == user["username"]:
+        raise HTTPException(403, "You cannot approve your own request")
+    req = governance.approve(cycle, user["username"])
+    result = record_payout(requested_by=req["requested_by"], approved_by=user["username"])
+    governance.complete(cycle)
+    return result
 
 
 @app.post("/api/demo/fill")
 @synchronized
-def demo_fill():
+def demo_fill(user=Depends(auth.require_role("admin"))):
     require_demo()
     cycle, paid, _, _ = replay()
     if cycle > len(MEMBERS):
@@ -218,7 +281,7 @@ def demo_fill():
 
 @app.post("/api/demo/tamper")
 @synchronized
-def demo_tamper():
+def demo_tamper(user=Depends(auth.require_role("admin"))):
     require_demo()
     """Simulates a dishonest edit: changes a recorded amount WITHOUT redoing the hashes."""
     for b in reversed(LEDGER):
@@ -231,7 +294,7 @@ def demo_tamper():
 
 @app.post("/api/demo/reset")
 @synchronized
-def demo_reset():
+def demo_reset(user=Depends(auth.require_role("admin"))):
     require_demo()
     seed()
     return {"ok": True}
