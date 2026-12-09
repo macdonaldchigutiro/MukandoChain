@@ -136,6 +136,25 @@ class SecurityTests(unittest.TestCase):
         self.assertTrue(state["members"][2]["has_account"])
         self.assertEqual(state["account"]["member_id"], "m3")
 
+    def test_signed_in_password_change_requires_existing_password(self):
+        token = self.headers("admin1", "long-unique-secret-102")
+        denied = self.client.post("/api/auth/change-password",
+            json={"current_password": "incorrect", "new_password": "new-safe-secret-321"},
+            headers=token)
+        self.assertEqual(denied.status_code, 403)
+        changed = self.client.post("/api/auth/change-password",
+            json={"current_password": "long-unique-secret-102",
+                  "new_password": "new-safe-secret-321"},
+            headers=token)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(self.client.get("/api/state", headers=token).status_code, 401)
+        self.assertEqual(self.client.post("/api/auth/login", json={
+            "username": "admin1", "password": "long-unique-secret-102",
+        }).status_code, 401)
+        fresh = self.headers("admin1", "new-safe-secret-321")
+        self.assertTrue(self.client.get("/api/state", headers=fresh).json()
+                        ["integrity"]["valid"])
+
     def test_logged_out_token_is_rejected(self):
         token = self.headers("member1", "long-unique-secret-103")
         self.assertEqual(
