@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'admin_dashboard.dart';
 import 'celebration.dart';
 import 'circle_view.dart';
 import 'ledger_screen.dart';
@@ -193,6 +194,54 @@ class _ShellState extends State<Shell> {
     }
   }
 
+  Future<void> _claimInvitation() async {
+    final tokenController = TextEditingController();
+    final usernameController = TextEditingController();
+    final passwordController = TextEditingController();
+    try {
+      final submitted = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Join your savings circle'),
+          content: SizedBox(width: 400,
+            child: SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Ask your Administrator for a member invitation token.'),
+                const SizedBox(height: 14),
+                TextField(controller: tokenController,
+                  decoration: const InputDecoration(labelText: 'Invitation token')),
+                TextField(controller: usernameController,
+                  decoration: const InputDecoration(labelText: 'Choose username')),
+                TextField(controller: passwordController, obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Password (12+ characters)')),
+              ],
+            ))),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Create account')),
+          ],
+        ),
+      );
+      if (submitted != true) return;
+      await Api.claimInvite(tokenController.text.trim(),
+        usernameController.text.trim(), passwordController.text);
+      if (!mounted) return;
+      _snack('Account created. Sign in with your new credentials.');
+    } on ApiError catch (error) {
+      _snack(error.message);
+    } catch (_) {
+      _snack('Could not create account');
+    } finally {
+      tokenController.dispose();
+      usernameController.dispose();
+      passwordController.dispose();
+    }
+  }
+
   Widget _loginPage() {
     return Scaffold(
       body: AppBackground(
@@ -234,6 +283,11 @@ class _ShellState extends State<Shell> {
                     child: Text(_loggingIn ? 'Signing in…' : 'Sign in')),
                 ),
                 const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.person_add),
+                  label: const Text('Join using invitation'),
+                  onPressed: _claimInvitation,
+                ),
                 TextButton.icon(
                   icon: const Icon(Icons.help_outline, size: 18),
                   label: const Text('Create account or reset password'),
@@ -363,6 +417,12 @@ class _ShellState extends State<Shell> {
                           LedgerScreen(data: d, onRefresh: _refresh),
                           MembersScreen(
                               data: d, onTap: _openMember, onRefresh: _refresh),
+                          if (d.account.role == 'admin')
+                            AdminDashboard(
+                              data: d,
+                              onRefresh: _refresh,
+                              onApprove: () => _payout(d),
+                            ),
                         ],
                       ),
               ),
@@ -388,6 +448,9 @@ class _ShellState extends State<Shell> {
           ),
           const NavigationDestination(
               icon: Icon(Icons.groups), label: 'Members'),
+          if (d?.account.role == 'admin')
+            const NavigationDestination(
+              icon: Icon(Icons.dashboard_customize), label: 'Admin'),
         ],
       ),
     );
