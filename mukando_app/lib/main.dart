@@ -121,17 +121,14 @@ class _ShellState extends State<Shell> {
   void _openMember(Member m) {
     final d = _d;
     if (d == null) return;
-    if (d.account.role == 'member') {
-      _snack('Only a Treasurer or Administrator can record contributions.');
-      return;
-    }
+
     HapticFeedback.selectionClick();
     setState(() => _selectedId = m.id);
     showMemberSheet(
       context: context,
       member: m,
       circle: d,
-      onRecord: () => _call(
+      onRecord: d.account.role == 'member' ? null : () => _call(
         '/api/members/${m.id}/contribute',
         ok: "${m.name}'s ${money(d.contribution)} payment recorded",
       ),
@@ -295,7 +292,7 @@ class _ShellState extends State<Shell> {
                 'Every member pays the same amount each cycle. One member receives the whole pot, in turn.'),
             point(Icons.link, 'Every record is linked to the one before',
                 'Like links in a chain. Change an old record and the chain breaks.'),
-            point(Icons.verified_user, 'Anyone can check',
+            point(Icons.verified_user, 'Every signed-in member can check',
                 'Open the Ledger tab and tap Verify now. All members see the same records.'),
           ],
         ),
@@ -391,7 +388,7 @@ class _ShellState extends State<Shell> {
                         color: Colors.white,
                       )),
                 ),
-                Text((_d?.groupName ?? 'SAVINGS CIRCLE').toUpperCase(),
+                Text(((_d?.account.role ?? 'signed in') + ' • ' + (_d?.groupName ?? 'SAVINGS CIRCLE')).toUpperCase(),
                     style: const TextStyle(
                         color: Palette.dim, fontSize: 10, letterSpacing: 3)),
               ],
@@ -523,7 +520,9 @@ class _ShellState extends State<Shell> {
           const Icon(Icons.touch_app, color: Palette.dim, size: 18),
           const SizedBox(width: 8),
           Text(
-            'Tap a member to record their ${money(d.contribution)} payment',
+            d.account.role == 'member'
+              ? 'View member payments and ledger history'
+              : 'Tap a member to record their ${money(d.contribution)} payment',
             style: const TextStyle(color: Palette.dim, fontSize: 13),
           ),
         ],
