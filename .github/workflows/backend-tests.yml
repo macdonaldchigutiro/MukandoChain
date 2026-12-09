@@ -27,3 +27,35 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run unit and API tests
         run: python -m unittest discover -s tests -v
+      - name: Start API and smoke-test live HTTP login
+        env:
+          MUKANDO_DB_PATH: /tmp/mukando-ci-smoke.sqlite3
+        run: |
+          python -c "import auth; auth.provision('smoke-admin', 'temporary-smoke-pass-123', 'admin')"
+          python -m uvicorn main:app --host 127.0.0.1 --port 8001 > /tmp/mukando-api.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import json, time, urllib.request, urllib.error
+          base = "http://127.0.0.1:8001"
+          for attempt in range(40):
+              try:
+                  with urllib.request.urlopen(base + "/docs", timeout=1) as response:
+                      assert response.status == 200
+                  break
+              except Exception:
+                  time.sleep(.25)
+          else:
+              raise AssertionError("API server did not start")
+          body = json.dumps({"username": "smoke-admin", "password": "temporary-smoke-pass-123"}).encode()
+          req = urllib.request.Request(base + "/api/auth/login", data=body, headers={"Content-Type": "application/json"})
+          with urllib.request.urlopen(req) as response:
+              token = json.load(response)["access_token"]
+          req = urllib.request.Request(base + "/api/state", headers={"Authorization": "Bearer " + token})
+          with urllib.request.urlopen(req) as response:
+              data = json.load(response)
+          assert data["account"]["role"] == "admin"
+          assert data["integrity"]["valid"]
+          assert len(data["members"]) == 8
+          print("LIVE API SMOKE TEST PASSED: login, authenticated state, 8 members, ledger valid")
+          PY
