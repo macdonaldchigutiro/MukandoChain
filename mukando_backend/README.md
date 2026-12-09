@@ -33,6 +33,16 @@ python provision_user.py admin1 admin
 python provision_user.py member1 member m1
 ```
 
+To recover an existing user's password from the same trusted backend computer:
+
+```powershell
+python reset_password.py admin1
+```
+
+The command prompts twice for a new password, updates **only** the named account, and revokes that account's existing sessions. It does not change member contributions, payouts, or ledger history. If the account does not exist, use `provision_user.py` instead.
+
+**There is currently no public self-registration or email password recovery** because this prototype has no verified invitation or identity-recovery service. The circle operator must create member accounts, and only a trusted operator with local server access may reset passwords. Never expose these management scripts as unauthenticated web endpoints.
+
 Each command securely prompts for a password (12 characters or longer). **No default password is created and no passwords should be committed.** `member1` is associated with the illustrative member `m1`. Other member IDs are `m2` through `m8`.
 
 Use the Flutter login screen, or `POST /api/auth/login` to obtain a bearer token. Set `Authorization: Bearer <token>` on other API requests. Sessions expire after eight hours. `POST /api/auth/logout` revokes a token.
@@ -48,7 +58,7 @@ The legacy `POST /api/payout` returns HTTP 410 and **cannot bypass approval**. T
 1. Treasurer: `POST /api/payout/request`
 2. Administrator: `POST /api/payout/approve`
 
-The approving account cannot be the requester. Approval records a payout in the hash-chained ledger, **not a bank transfer**. Pending requests are stored in SQLite. The app deliberately uses manually provisioned local accounts: self-service signup, account recovery, account administration, 2FA, login rate limiting and secure online deployment are not yet implemented.
+The approving account cannot be the requester. Approval records a payout in the hash-chained ledger, **not a bank transfer**. Pending requests are stored in SQLite. The app deliberately uses manually provisioned local accounts: self-service signup, email-based recovery, account administration, 2FA, login rate limiting and secure online deployment are not yet implemented.
 
 Open http://127.0.0.1:8001/docs for endpoint documentation after starting the backend.
 
