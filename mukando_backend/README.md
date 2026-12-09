@@ -66,6 +66,18 @@ Invitations should be shared privately. This local prototype does not yet
 implement online identity verification, rate limits or an email delivery
 service. Do not use it for live member financial records.
 
+## Dashboard and account improvements
+
+The Admin tab now offers member search, status filters, compact rows, member
+contribution-history dialogs and recent ledger payout summaries. Use **Copy CSV**
+to copy the ledger report into Excel. It is a report of recorded transactions,
+not evidence of an external bank transfer; CSV export is disabled when the
+hash-chain check fails.
+
+Signed-in users can choose **Account settings** (person-and-gear icon) to
+change their password. Their current password is required, and all sessions
+are revoked after a successful change; sign in again with the new one.
+
 ## Roles and payout approvals
 
 - **Member:** read-only access to circle, members and ledger.
