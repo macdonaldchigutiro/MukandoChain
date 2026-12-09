@@ -7,7 +7,7 @@ Future<void> showMemberSheet({
   required BuildContext context,
   required Member member,
   required SavingsCircle circle,
-  required VoidCallback onRecord,
+  VoidCallback? onRecord,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -15,7 +15,7 @@ Future<void> showMemberSheet({
     builder: (ctx) => _MemberSheet(
       member: member,
       circle: circle,
-      onRecord: () {
+      onRecord: onRecord == null ? null : () {
         Navigator.pop(ctx);
         onRecord();
       },
@@ -26,7 +26,7 @@ Future<void> showMemberSheet({
 class _MemberSheet extends StatelessWidget {
   final Member member;
   final SavingsCircle circle;
-  final VoidCallback onRecord;
+  final VoidCallback? onRecord;
 
   const _MemberSheet({
     required this.member,
@@ -172,7 +172,7 @@ class _MemberSheet extends StatelessWidget {
                     style: TextStyle(color: Palette.emerald)),
               ],
             )
-          else
+          else if (onRecord != null)
             GlowButton(
               label: 'RECORD ${money(circle.contribution)} PAYMENT',
               icon: Icons.add_card,
