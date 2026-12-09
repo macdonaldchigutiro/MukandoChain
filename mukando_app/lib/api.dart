@@ -231,6 +231,13 @@ class Api {
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
+  static Future<void> changePassword(String current, String next) async {
+    await postJson('/api/auth/change-password', {
+      'current_password': current, 'new_password': next,
+    });
+    logout();
+  }
+
   static Future<Map<String, dynamic>> inviteMember(String id) =>
     postJson('/api/members/$id/invite', {});
 
