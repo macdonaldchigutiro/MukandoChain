@@ -79,6 +79,29 @@ class SecurityTests(unittest.TestCase):
         self.assertTrue(state["integrity"]["valid"])
         self.assertEqual(state["cycle"], 4)
 
+    def test_password_reset_revokes_sessions_and_preserves_ledger(self):
+        token = self.headers("admin1", "long-unique-secret-102")
+        before = self.client.get("/api/state", headers=token).json()["integrity"]["head"]
+        self.assertTrue(self.auth.reset_password("admin1", "replacement-secret-204"))
+        self.assertEqual(self.client.get("/api/state", headers=token).status_code, 401)
+        self.assertEqual(
+            self.client.post("/api/auth/login", json={
+                "username": "admin1", "password": "long-unique-secret-102",
+            }).status_code, 401,
+        )
+        fresh = self.headers("admin1", "replacement-secret-204")
+        after = self.client.get("/api/state", headers=fresh).json()["integrity"]["head"]
+        self.assertEqual(before, after)
+
+    def test_reset_nonexistent_account_cannot_create_admin(self):
+        with self.assertRaises(ValueError):
+            self.auth.reset_password("missing-admin", "replacement-secret-204")
+        self.assertEqual(
+            self.client.post("/api/auth/login", json={
+                "username": "missing-admin", "password": "replacement-secret-204",
+            }).status_code, 401,
+        )
+
     def test_logged_out_token_is_rejected(self):
         token = self.headers("member1", "long-unique-secret-103")
         self.assertEqual(
