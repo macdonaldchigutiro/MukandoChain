@@ -18,6 +18,7 @@ from threading import RLock
 import storage
 import auth
 import governance
+import invitations
 from pydantic import BaseModel
 from fastapi import Depends
 
@@ -84,6 +85,22 @@ def verify():
 
 # ---------- state is always replayed from the ledger ----------
 
+def current_member_names():
+    names = {m["id"]: m["name"] for m in MEMBERS}
+    for block in LEDGER:
+        if block["type"] == "MEMBER_RENAMED":
+            names[block["data"]["member_id"]] = block["data"]["new_name"]
+    return names
+
+
+def member_account_status():
+    with auth.db_connection() as db:
+        return {row[0] for row in db.execute(
+            "SELECT member_id FROM users WHERE member_id IS NOT NULL"
+        ).fetchall()}
+
+
+
 def replay():
     cycle = 1
     paid = {}
@@ -104,7 +121,7 @@ def replay():
 def member_by_id(mid):
     for m in MEMBERS:
         if m["id"] == mid:
-            return m
+            return {**m, "name": current_member_names().get(mid, m["name"])}
     raise HTTPException(404, "Member not found")
 
 
@@ -132,7 +149,7 @@ def record_payout(ts=None, requested_by=None, approved_by=None):
         raise HTTPException(409, "Round complete.")
     if len(paid) < n:
         raise HTTPException(409, "Not everyone has paid yet")
-    recipient = MEMBERS[(cycle - 1) % n]
+    recipient = member_by_id(MEMBERS[(cycle - 1) % n]["id"])
     return add_block("PAYOUT", {
         "member_id": recipient["id"], "member_name": recipient["name"],
         "amount": sum(paid.values()), "cycle": cycle,
@@ -177,9 +194,11 @@ def state(user=Depends(auth.current_user)):
     cycle, paid, received, totals = replay()
     n = len(MEMBERS)
     complete = cycle > n
-    recipient = None if complete else MEMBERS[(cycle - 1) % n]
+    recipient = None if complete else member_by_id(MEMBERS[(cycle - 1) % n]["id"])
+    names = current_member_names()
+    registered = member_account_status()
     members = [{
-        "id": m["id"], "name": m["name"], "paid": m["id"] in paid,
+        "id": m["id"], "name": names[m["id"]], "has_account": m["id"] in registered, "paid": m["id"] in paid,
         "received_cycle": received.get(m["id"]),
         "total_paid": totals.get(m["id"], 0),
     } for m in MEMBERS]
@@ -200,6 +219,46 @@ def state(user=Depends(auth.current_user)):
 @app.get("/api/verify")
 def verify_endpoint(user=Depends(auth.current_user)):
     return verify()
+
+
+class RenameMemberInput(BaseModel):
+    name: str
+
+
+class InviteClaimInput(BaseModel):
+    token: str
+    username: str
+    password: str
+
+
+@app.post("/api/members/{member_id}/rename")
+@synchronized
+def rename_member(member_id: str, body: RenameMemberInput,
+                  user=Depends(auth.require_role("admin"))):
+    member = member_by_id(member_id)
+    name = " ".join(body.name.strip().split())
+    if len(name) < 2 or len(name) > 80:
+        raise HTTPException(422, "Member name must have 2–80 characters")
+    if not verify()["valid"]:
+        raise HTTPException(409, "Ledger integrity failure")
+    if member["name"] == name:
+        return {"ok": True, "unchanged": True}
+    return add_block("MEMBER_RENAMED", {
+        "member_id": member_id, "old_name": member["name"],
+        "new_name": name, "changed_by": user["username"],
+    })
+
+
+@app.post("/api/members/{member_id}/invite")
+def invite_member(member_id: str, user=Depends(auth.require_role("admin"))):
+    member_by_id(member_id)
+    return invitations.create_invite(member_id, user["username"])
+
+
+@app.post("/api/auth/claim-invite")
+def claim_invite(body: InviteClaimInput):
+    result = invitations.redeem_invite(body.token, body.username, body.password)
+    return result
 
 
 class LoginInput(BaseModel):
