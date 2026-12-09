@@ -242,6 +242,53 @@ class _ShellState extends State<Shell> {
     }
   }
 
+  Future<void> _accountSettings() async {
+    final current = TextEditingController();
+    final next = TextEditingController();
+    final confirm = TextEditingController();
+    try {
+      final submit = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Change your password'),
+          content: SizedBox(width: 400, child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: current, obscureText: true,
+                decoration: const InputDecoration(labelText: 'Current password')),
+              TextField(controller: next, obscureText: true,
+                decoration: const InputDecoration(labelText: 'New password (12+ characters)')),
+              TextField(controller: confirm, obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirm new password')),
+            ]),
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Change password')),
+          ],
+        ),
+      );
+      if (submit != true) return;
+      if (next.text.length < 12 || next.text != confirm.text) {
+        _snack('Use 12+ characters and matching passwords.');
+        return;
+      }
+      await Api.changePassword(current.text, next.text);
+      if (!mounted) return;
+      setState(() { _d = null; _tab = 0; _loginError = null; });
+      _snack('Password changed. Sign in again.');
+    } on ApiError catch (error) {
+      _snack(error.message);
+    } catch (_) {
+      _snack('Could not change password');
+    } finally {
+      current.dispose();
+      next.dispose();
+      confirm.dispose();
+    }
+  }
+
   Widget _loginPage() {
     return Scaffold(
       body: AppBackground(
@@ -511,6 +558,11 @@ class _ShellState extends State<Shell> {
                   value: 'tamper', child: Text('Tamper with a record')),
               PopupMenuItem(value: 'reset', child: Text('Reset demo')),
             ],
+          ),
+          IconButton(
+            tooltip: 'Account settings',
+            icon: const Icon(Icons.manage_accounts_outlined, color: Palette.dim),
+            onPressed: _accountSettings,
           ),
           IconButton(
             tooltip: 'Sign out',
