@@ -32,7 +32,7 @@ int _i(dynamic v) => (v as num).toInt();
 
 class Member {
   final String id, name;
-  final bool paid;
+  final bool paid, hasAccount;
   final int? receivedCycle;
   final int totalPaid;
 
@@ -40,6 +40,7 @@ class Member {
     required this.id,
     required this.name,
     required this.paid,
+    required this.hasAccount,
     required this.receivedCycle,
     required this.totalPaid,
   });
@@ -50,6 +51,7 @@ class Member {
         id: j['id'] as String,
         name: j['name'] as String,
         paid: j['paid'] as bool,
+        hasAccount: j['has_account'] == true,
         receivedCycle:
             j['received_cycle'] == null ? null : _i(j['received_cycle']),
         totalPaid: _i(j['total_paid']),
@@ -217,6 +219,32 @@ class Api {
         jsonDecode(res.body) as Map<String, dynamic>);
   }
 
+  static Future<Map<String, dynamic>> postJson(
+      String path, Map<String, dynamic> data, {bool authenticated = true}) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl$path'),
+      headers: authenticated ? _headers : const {'Content-Type': 'application/json'},
+      body: jsonEncode(data),
+    ).timeout(const Duration(seconds: 10));
+    if (res.statusCode == 401 && authenticated) logout();
+    if (res.statusCode >= 400) throw ApiError(_error(res));
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>> inviteMember(String id) =>
+    postJson('/api/members/$id/invite', {});
+
+  static Future<void> renameMember(String id, String name) async {
+    await postJson('/api/members/$id/rename', {'name': name});
+  }
+
+  static Future<void> claimInvite(
+      String token, String username, String password) async {
+    await postJson('/api/auth/claim-invite', {
+      'token': token, 'username': username, 'password': password,
+    }, authenticated: false);
+  }
+
   static Future<void> post(String path) async {
     final res = await http.post(
       Uri.parse('$baseUrl$path'), headers: _headers,
@@ -246,6 +274,8 @@ String blockSummary(Block b) {
       return 'Circle created: ${b.data['name']}';
     case 'CONTRIBUTION':
       return '${b.data['member_name']} paid ${money(_i(b.data['amount']))}';
+    case 'MEMBER_RENAMED':
+      return 'Member renamed: ${b.data['old_name']} → ${b.data['new_name']}';
     case 'PAYOUT':
       return 'Payout ${money(_i(b.data['amount']))} to ${b.data['member_name']}';
     default:
