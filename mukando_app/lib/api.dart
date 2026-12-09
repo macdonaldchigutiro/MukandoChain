@@ -174,6 +174,16 @@ class Api {
 
   static void logout() { _token = null; }
 
+  static Future<void> signOut() async {
+    try {
+      await http.post(
+        Uri.parse('$baseUrl/api/auth/logout'), headers: _headers,
+      ).timeout(const Duration(seconds: 5));
+    } finally {
+      logout();
+    }
+  }
+
   static String _error(http.Response response) {
     try {
       final json = jsonDecode(response.body) as Map<String, dynamic>;
